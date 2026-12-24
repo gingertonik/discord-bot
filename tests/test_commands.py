@@ -886,6 +886,43 @@ class MtgRulings(BotCase):
         self.assertIn("SCRYFALL_DB", reply.content)
 
 
+class MtgJudge(BotCase):
+    async def test_judge_question_returns_cr_hit(self):
+        reply = await self.say_one(";judge what is damage in combat")
+        self.assertIn("704.5d", reply.embed["description"])
+        self.assertEqual(reply.components, [])  # no view
+
+    async def test_judge_returns_ruling_hit(self):
+        reply = await self.say_one(";judge energy counters")
+        self.assertIn("2024-06-18", fields(reply.embed)["Rulings"])
+
+    async def test_no_keywords(self):
+        reply = await self.say_one(";judge ???")
+        self.assertIn("rule topic", reply.content)
+
+    async def test_syntax_safe(self):
+        reply = await self.say_one(';judge "damage" OR* -bolt')
+        self.assertEqual(self.errors, [])  # nothing escaped into a handler
+        self.assertTrue(reply.embeds or reply.content)
+
+    async def test_empty_results(self):
+        reply = await self.say_one(";judge zzzqqq")
+        self.assertIn("Nothing found", reply.content)
+
+    async def test_judge_field_within_budget(self):
+        import sqlite3
+        con = sqlite3.connect(self.scryfall_db)
+        con.execute("INSERT INTO cards (id, oracle_id, name, type_line, released_at) VALUES ('z1','zebra-oid','Zebra Card','Creature','2020-01-01')")
+        for i in range(5):
+            comment = "zebra " + "x" * 395
+            con.execute("INSERT INTO rulings (id, oracle_id, source, published_at, comment) VALUES (?,?,?,?,?)",
+                        (100 + i, "zebra-oid", "wotc", f"202{i}-01-0{i}", comment))
+            con.execute("INSERT INTO rulings_fts(rowid, comment) VALUES (?,?)", (100 + i, comment))
+        con.commit(); con.close()
+        reply = await self.say_one(";judge zebra")
+        self.assertLessEqual(len(fields(reply.embed)["Rulings"]), 1024)
+
+
 class MusicOff(BotCase):
     load_cogs = False
 

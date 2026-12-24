@@ -28,6 +28,16 @@ RULINGS_SHOWN = 5
 PRINTS_LISTED = 20
 SEARCH_LIMIT = 10
 
+STOPWORDS = frozenset(
+    "the a an is are was were can could do does did not no if then that this with what when how why "
+    "and or you your it its on in of to for".split()
+)
+
+
+def extract_keywords(text: str) -> list[str]:
+    """Lowercase alphanumeric tokens of two or more characters, minus common stopwords."""
+    return [t for t in re.findall(r"[A-Za-z0-9]+", text.lower()) if len(t) >= 2 and t not in STOPWORDS]
+
 
 @dataclass(frozen=True)
 class ParsedQuery:
@@ -148,6 +158,28 @@ class Mtg(commands.Cog):
         except ScryfallError as e:
             raise UserError(str(e)) from None
         await ctx.send(embed=card_embed(chosen, rulings, total))
+
+    @commands.hybrid_command(name="judge", description="Search the Comprehensive Rules and official rulings")
+    @commands.guild_only()
+    @app_commands.describe(question="What do you want to know?")
+    async def judge(self, ctx: commands.Context, *, question: str):
+        """Keyword-search the Comprehensive Rules and official rulings; no synthesis, just retrieval."""
+        keywords = extract_keywords(question)
+        if not keywords:
+            raise UserError("Name a rule topic, e.g. `;judge damage in combat`.")
+        try:
+            hits, ruling_hits = await self.client.rules_search(" ".join(keywords), limit=3)
+        except ScryfallError as e:
+            raise UserError(str(e)) from None
+        if not hits and not ruling_hits:
+            raise UserError(f"Nothing found for **{clean(question)}**.")
+        description = clip("\n".join(f"**{h.rule_no}** {h.title}\n{h.snippet}" for h in hits), 4096) if hits else "No Comprehensive Rules matches."
+        embed = discord.Embed(title="Rules search", description=description, color=discord.Color.dark_blue())
+        if ruling_hits:
+            value, _ = rulings_field(ruling_hits)
+            if value:
+                embed.add_field(name="Rulings", value=value)
+        await ctx.send(embed=embed)
 
 
 async def setup(bot: commands.Bot):
