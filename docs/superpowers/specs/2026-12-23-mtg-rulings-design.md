@@ -34,6 +34,7 @@ Verified quirks:
 1. Exact match: case-insensitive `name = ?` on `cards`, deduped by `oracle_id`, newest printing per oracle_id (`MAX(released_at)`; its `image_uris.normal` verified present). One result → display. More than one (e.g. "Elemental") → dropdown.
 2. No exact match: search — `name LIKE` with an explicit `ESCAPE` clause, ordered exact > prefix > shorter name, then FTS fill from `cards_fts` by `rank`; top 10 distinct cards into a dropdown (Discord hard cap: 10 options). User picks, then display. Reuse the music cog's select-menu pattern.
 3. Display: one embed — card image, name, mana cost, type line, oracle text (description capped at 4096), then rulings newest-first, capped at 5, each comment clipped, **field value built against the 1024-character budget** with a "N more rulings not shown" footer when truncated.
+4. **Printing navigation:** when the card has more than one printing (Lightning Bolt has 168 in the mirror), the embed carries a `PrintingView` modeled on the pokemon cog's `OwnedView`/`Pager`: ⏮ ◀ ▶ ⏭ buttons, owner-only, 180s timeout, disabled on timeout. Pressing a button edits the message embed to that printing (image, set code/name, collector number, released date); rulings are per `oracle_id` and unchanged. Footer shows "Printing i / n". Single-printing cards get no view.
 
 ## `;judge <question>` flow
 

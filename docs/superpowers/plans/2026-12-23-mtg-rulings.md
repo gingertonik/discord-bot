@@ -33,6 +33,7 @@ Failure modes the spec implies that no single command test would catch on its ow
 5. **Rulings field overflow** → 5 rulings at 180-char clips plus prefixes exceeds 1024; the field must be built against the budget. Pinned: Task 2 (test with 5 long rulings asserting `len(field.value) <= 1024`).
 6. **Ambiguous exact name** ("Elemental" has 31 oracle_ids) → dropdown, not an arbitrary pick. Pinned: Task 1 (`exact` returns a list), Task 2 (len > 1 → view).
 7. **Several printings of one name** → one dropdown entry per `oracle_id` (not per printing); the embed uses the newest printing's image. Pinned: Task 1 (dedupe), Task 2 (view built from deduped list).
+8. **Printing buttons** → owner-only (ephemeral refusal for others), disabled on timeout, not attached for single-printing cards. Pinned: Task 2 (`test_printing_owner_only`, `test_single_printing_no_view`, cycle test).
 
 ---
 
@@ -53,6 +54,7 @@ Failure modes the spec implies that no single command test would catch on its ow
     - `async search(query: str, limit: int = 10) -> list[Card]` — deduped by `oracle_id`, at most `limit`.
     - `async rulings(oracle_id: str, limit: int = 5) -> list[Ruling]`
     - `async count_rulings(oracle_id: str) -> int`
+    - `async printings(oracle_id: str) -> list[Card]` — every printing of that oracle_id, ordered `released_at DESC` (Lightning Bolt has 168 in the mirror).
     - `async rules_search(query: str, limit: int = 3) -> tuple[list[RuleHit], list[Ruling]]`
   - `def fts_query(text: str) -> str` — tokenizes, drops empties, quotes each token as a phrase, joins with `OR`; returns `""` when no tokens survive.
 
@@ -71,6 +73,7 @@ Tests (async, via `IsolatedAsyncioTestCase`):
 - `test_search_dedupes_printings`: `await search("bolt", limit=10)` returns one Bolt entry (not two) and Hydra; Bolt first (name LIKE beats FTS rank).
 - `test_search_caps_at_limit`: fixture with 12 name-matching cards, `await search("card", limit=10)` returns 10.
 - `test_rulings_newest_first_and_capped`: `await rulings(bolt_oracle_id, limit=5)` returns 5, first is 2025-02-07; `await count_rulings(bolt_oracle_id)` returns 7.
+- `test_printings_ordered`: `await printings(bolt_oracle_id)` returns both Bolt printings, newest `released_at` first, each with its own `set_code`.
 - `test_rules_search_both_tables`: `await rules_search("damage", limit=3)` returns the 704.5d RuleHit with `rule_no == "704.5d"`; `await rules_search("energy counters", limit=3)` returns a ruling hit.
 - `test_fts_query_syntax_safe`: `fts_query('bolt "x" -y OR*')` produces quoted phrases only; querying with it does not raise.
 - `test_missing_db_raises`: `Scryfall("/nonexistent/x.db").exact("x")` raises `ScryfallError` mentioning the path.
@@ -89,6 +92,7 @@ Module docstring in the style of `navidrome.py` (what it is, the env var, read-o
 - `search`: step 1 `SELECT ... WHERE LOWER(name) LIKE ? ESCAPE '\' ORDER BY (LOWER(name) = ?) DESC, (LOWER(name) LIKE ?) DESC, LENGTH(name), released_at DESC LIMIT ?` with the escaped term bound (replace `\`, `%`, `_` with escaped forms); step 2 fills up to `limit` from `SELECT c.* FROM cards_fts f JOIN cards c ON c.rowid = f.rowid WHERE cards_fts MATCH ? ORDER BY rank` using `fts_query(query)`; dedupe by `oracle_id` in Python preserving order; return at most `limit`.
 - `rulings`: `SELECT published_at, source, comment FROM rulings WHERE oracle_id = ? ORDER BY published_at DESC LIMIT ?`.
 - `count_rulings`: `SELECT count(*) FROM rulings WHERE oracle_id = ?`.
+- `printings`: `SELECT ... FROM cards WHERE oracle_id = ? ORDER BY released_at DESC`, all rows, each built into a `Card` (same row→Card helper as `exact`).
 - `rules_search`: CR half `SELECT c.rule_no, c.title, snippet(comp_rules_fts, 1, '', '', ' …', 24) FROM comp_rules_fts JOIN comp_rules c ON c.rowid = comp_rules_fts.rowid WHERE comp_rules_fts MATCH ? ORDER BY rank LIMIT ?`; rulings half `SELECT r.published_at, r.source, r.comment FROM rulings_fts JOIN rulings r ON r.id = rulings_fts.rowid WHERE rulings_fts MATCH ? ORDER BY rank LIMIT ?`. Empty `fts_query` → return `([], [])`.
 
 - [ ] **Step 4: Run tests to verify they pass**
@@ -115,7 +119,7 @@ git commit -m "feat: async read-only Scryfall mirror client (exact, search, ruli
 
 **Interfaces:**
 - Consumes: `scryfall.Scryfall`, `Card`, `ScryfallError` from Task 1 (async methods); `common.UserError`, `clean`, `clip`; the `SearchView` pattern from `cogs/music.py:184-235` (select ≤ 10 options, requester-only `interaction_check`, 90s timeout, disable on timeout).
-- Produces (Task 3 consumes): `cogs/mtg.py` module with `Mtg(commands.Cog)`, `RULINGS_SHOWN = 5`, `SEARCH_RESULTS = 10`, `CardSearchView(discord.ui.View)`, `card_embed(card: Card, rulings: list[Ruling], total: int) -> discord.Embed`, and `rulings_field(rulings: list[Ruling]) -> tuple[str, int]` (field value + remaining count) building against the 1024 budget.
+- Produces (Task 3 consumes): `cogs/mtg.py` module with `Mtg(commands.Cog)`, `RULINGS_SHOWN = 5`, `SEARCH_RESULTS = 10`, `CardSearchView(discord.ui.View)`, `PrintingView(discord.ui.View)` (⏮ ◀ ▶ ⏭ buttons, modeled on `cogs/pokemon.py`'s `OwnedView`/`Pager`: owner-only `interaction_check`, 180s timeout, buttons disabled on timeout), `card_embed(card: Card, rulings: list[Ruling], total: int, printing_index: int | None = None, printing_total: int | None = None) -> discord.Embed`, and `rulings_field(rulings: list[Ruling]) -> tuple[str, int]` (field value + remaining count) building against the 1024 budget.
 
 - [ ] **Step 1: Write the failing command tests**
 
@@ -125,6 +129,9 @@ New class `MtgRulings(BotCase)` in `tests/test_commands.py`, using the existing 
 - `test_search_dropdown_then_pick`: `;rulings hydra` (no exact match) sends a view with a select of ≤ 10 options; `pick()` the Hydra option → followup embed for Lightning Hydra.
 - `test_dropdown_caps_at_ten`: build a second fixture DB (same `build_fixture_db` helper, extended with 12 cards whose names contain "card"), swap the cog's client (`self.mtg.client = Scryfall(str(second_db))` — the cog stores its client as `self.client`, read from env at `__init__`, so env patches after load do nothing) → select has exactly 10 options.
 - `test_rulings_field_within_budget`: extend the fixture so Bolt has 5 rulings with 400-char comments → the embed's Rulings field value is ≤ 1024 chars.
+- `test_printing_buttons_cycle`: Bolt (2 printings in fixture) → embed posted with a view holding 4 buttons; `tap()` ▶ → the message is edited to the older printing's embed (footer "Printing 2 / 2", older `set_code`); ⏮ → back to "Printing 1 / 2".
+- `test_printing_owner_only`: BOB taps ALICE's ▶ → ephemeral refusal, embed unchanged.
+- `test_single_printing_no_view`: a card with one printing → no view on the message.
 - `test_no_results`: `;rulings zzqq` → `UserError`-style ⚠️ message, no view.
 - `test_missing_db_hint`: `self.mtg.client = Scryfall("/nonexistent/x.db")` → ⚠️ message contains "SCRYFALL_DB".
 - `test_other_user_cannot_pick`: BOB taps ALICE's dropdown → ephemeral refusal, no embed posted.
@@ -141,7 +148,9 @@ Docstring in the style of `cogs/rules.py` (what the cog does, the `SCRYFALL_DB` 
 - `@commands.hybrid_command(name="rulings", description="Look up a card and show its official rulings")`, `@commands.guild_only()`, `@app_commands.describe(name="Card name")`, signature `async def rulings(self, ctx, *, name: str)`.
 - Flow: `cards = await self.client.exact(name)` → exactly one: `rulings = await self.client.rulings(card.oracle_id, RULINGS_SHOWN)`, `total = await self.client.count_rulings(card.oracle_id)`, send `card_embed`. More than one or zero: `cards = cards or await self.client.search(name, SEARCH_RESULTS)`; empty → `UserError(f"No cards found for **{clean(name)}**.")`; else post `CardSearchView` (copy the `SearchView` shape: select options `label=clip(card.name, 100)`, `description=clip(card.type_line or "", 100)`, `value=str(i)`), on pick defer and send `card_embed`.
 - `rulings_field(rulings)`: build `- **{date}** ({source}): {comment}` lines newest-first, clipping each comment so the whole field value stays ≤ 1024 chars (start at 180-char clips, shrink as needed); return `(value, shown_count)`.
-- `card_embed`: title = card name, description = mana cost + type line + clipped oracle text, whole description ≤ 4096; `set_image(url=card.image_url)` when present; one field "Rulings" from `rulings_field`, footer `f"{total - shown} more rulings not shown"` when truncated. Color `discord.Color.dark_teal()`.
+- `card_embed`: title = card name, description = mana cost + type line + clipped oracle text, whole description ≤ 4096; `set_image(url=card.image_url)` when present; one field "Rulings" from `rulings_field`, footer `f"{total - shown} more rulings not shown"` when truncated; when `printing_index` is given, footer also carries `f"Printing {printing_index + 1} / {printing_total}"` and the description line shows `{set_code} · {released_at}`. Color `discord.Color.dark_teal()`.
+- `PrintingView`: copy the `OwnedView`/`Pager` shape from `cogs/pokemon.py` — four buttons (⏮ ◀ ▶ ⏭) over a `list[Card]` of printings, owner-only `interaction_check` (ephemeral refusal for others), 180s timeout, on timeout disable buttons and edit the message. Each button edits the original message's embed to `card_embed(printing, same rulings, same total, index, len(printings))` via `interaction.response.edit_message` (or `followup` after a defer; edit is enough here since rulings do not change).
+- Command flow with printings: after resolving the card (exact single, dropdown pick), `printings = await self.client.printings(card.oracle_id)`; if `len(printings) > 1`, attach a `PrintingView` (owner = requester) to the sent message; else no view.
 - Wrap `ScryfallError` into `UserError(str(e))` at every client call.
 - `setup(bot)`: `await bot.add_cog(Mtg(bot))` unconditionally. Add `"cogs.mtg"` to `bot.py` `COGS` and one line to its docstring.
 
