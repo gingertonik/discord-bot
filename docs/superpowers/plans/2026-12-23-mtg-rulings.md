@@ -212,7 +212,51 @@ git commit -m "feat: ;judge command — keyword search over CR and official ruli
 
 ---
 
-### Task 4: docs and final verification
+### Task 4: `!rewind` — restart the current track
+
+**Files:**
+- Modify: `cogs/music.py` (refactor `play_next`, add `GuildPlayer.rewind`, `_rewind` flag, `_advance` branch, `rewind` command)
+- Test: `tests/test_commands.py` (extend the `Music` class)
+
+**Interfaces:**
+- Consumes: nothing from Tasks 1-3 (independent feature).
+- Produces: `GuildPlayer.rewind() -> Track | None`, `GuildPlayer.play_track(track: Track, *, announce: bool = True) -> None`, `GuildPlayer._rewind: Track | None`, and the `rewind` hybrid command.
+
+**Spec:** `docs/superpowers/specs/2026-12-23-rewind-design.md`
+
+- [ ] **Step 1: Write the failing tests** (extend `Music(BotCase)` in `tests/test_commands.py`):
+  - `test_rewind_with_nothing_playing`: `!rewind` → "⚠️ I'm not playing anything."
+  - `test_rewind_sets_flag_and_keeps_queue`: build a `GuildPlayer`, set `player.current = Track(song, "Alice")`, `player.queue.append(Track(song1, "Alice"))`, stub `player.vc` with a fake exposing `stop()`; `!rewind` → "⏪ Rewound {line}", `player._rewind is player.current`, queue still has 1 track.
+  - `test_advance_replays_rewind_track`: unit-style — set `player._rewind = trackA`, `player.queue = [trackB]`, stub `play_track`/`play_next` with AsyncMocks; `await player._advance(player._gen)` → `play_track` called with trackA, `play_next` not called, queue intact.
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `.venv/bin/python -m unittest tests.test_commands.Music -v`
+Expected: FAIL (no `rewind` command / no `_rewind`).
+
+- [ ] **Step 3: Implement in `cogs/music.py`**
+
+- Refactor `play_next`: extract the play logic (build `FFmpegPCMAudio`, bump `_gen`, set `current`/`started_at`/`idle_since`, `vc.play`, announce) into `async def play_track(self, track, *, announce=True) -> None`. `play_next` keeps the vc/empty-queue guards, pops, then `await self.play_track(track, announce=announce)`.
+- Add `self._rewind: Track | None = None` in `GuildPlayer.__init__`.
+- `def rewind(self) -> Track | None`: `track = self.current`; if None return None; `self._rewind = track`; `vc = self.vc`; if vc: `vc.stop()`; return track.
+- In `_advance`, before the warning/`play_next` logic: `rewind_track = self._rewind; self._rewind = None`; if `rewind_track is not None`: `await self.play_track(rewind_track, announce=False); return`.
+- Command: `@commands.hybrid_command(name="rewind", description="Restart the current track")`, `@commands.guild_only()`, `async def rewind(self, ctx)`: `player = self._control_player(ctx)`; `track = player.rewind()`; if None `raise UserError("Nothing is playing.")`; `await ctx.send(f"⏪ Rewound {track.line}")`.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `.venv/bin/python -m unittest tests.test_commands.Music -v`, then the full suite.
+Expected: all PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add cogs/music.py tests/test_commands.py
+git commit -m "feat: !rewind restarts the current track without touching the queue"
+```
+
+---
+
+### Task 5: docs and final verification
 
 **Files:**
 - Modify: `README.md` (feature list, commands table, env table)
@@ -222,7 +266,7 @@ git commit -m "feat: ;judge command — keyword search over CR and official ruli
 
 - [ ] **Step 1: Update `README.md`**
 
-Add MTG to the feature list; a `;rulings` / `;judge` commands section mirroring the music table's format; `SCRYFALL_DB` row in the settings table (optional, default `~/Projects/scryfall-local/data/cards.db`); note the DB is read-only and refreshed weekly by cron (Monday early ET, rulings/rules tables briefly missing during the swap).
+Add MTG to the feature list; a `;rulings` / `;judge` commands section mirroring the music table's format; `SCRYFALL_DB` row in the settings table (optional, default `~/Projects/scryfall-local/data/cards.db`); note the DB is read-only and refreshed weekly by cron (Monday early ET, rulings/rules tables briefly missing during the swap). Add `!rewind` to the music commands table.
 
 - [ ] **Step 2: Update `.env.example`**
 
