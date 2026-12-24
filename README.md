@@ -1,11 +1,13 @@
 # Discord bot
 
-One bot, three features:
+One bot, four features:
 
 - **`!rules`** reposts your server's existing rules message as an embed.
 - **Music**: plays songs from your [Navidrome](https://www.navidrome.org) library in a voice channel.
 - **Pokémon game**: `;pokemon` catches a random Pokémon every 90 minutes. Keep a collection, fill a
   Pokédex covering all nine generations, and trade with other people in your server.
+- **Magic**: `;rulings <name>` looks up a card and its official rulings (Scryfall-style `set:`/`cn:`/
+  `unique:prints` specifiers); `;judge <question>` searches the Comprehensive Rules and rulings.
 
 Every command works with the `!` prefix, the `;` prefix (so `!pokemon` and `;rules` work too), and as a
 slash command.
@@ -41,6 +43,7 @@ else works.
 | `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | Turn on music. A dedicated Navidrome user is a good idea. |
 | `RULES_CHANNEL_ID`, `RULES_MESSAGE_ID` | Which message `!rules` reposts. Default: the channel with "rules" in its name, and that channel's oldest message. |
 | `POKEMON_DB` | Where the game keeps its data. Default: `data/pokemon.db`. |
+| `SCRYFALL_DB` | Where the Magic card mirror lives. Default: `~/Projects/scryfall-local/data/cards.db`. Read-only. |
 
 ## Commands
 
@@ -55,7 +58,7 @@ Join a voice channel first; the bot joins you.
 | `!play <words>` | Search the library and play the best match, or queue it if something is playing. |
 | `!search <words>` | Show the top 10 matches and pick which to queue from a dropdown. |
 | `!queue` (`!q`), `!nowplaying` (`!np`) | What's playing and what's next. |
-| `!skip`, `!pause`, `!resume` | Playback controls. |
+| `!skip`, `!rewind`, `!pause`, `!resume` | Playback controls. `!rewind` restarts the current song without touching the queue. |
 | `!stop` (`!leave`) | Stop, clear the queue and leave. |
 
 Playback controls only work for people in the bot's voice channel. The bot leaves by itself after five
@@ -89,6 +92,22 @@ minutes of nothing playing or of an empty channel.
   [PokeAPI](https://pokeapi.co)'s data. To refresh it when new Pokémon come out:
   `python -I scripts/build_pokedex.py <new empty dir> --download`
 
+### Magic
+Backed by a local [Scryfall](https://scryfall.com) mirror (`~/Projects/scryfall-local/data/cards.db`, read-only, refreshed weekly).
+
+| Command | |
+| --- | --- |
+| `;rulings <name>` | Card embed (image, oracle text) plus its dated official rulings, newest first. |
+| `;rulings <name> set:CODE` | A specific printing, e.g. `;rulings lightning bolt set:4ed`. |
+| `;rulings <name> cn:NUM` | A specific collector number within a set. |
+| `;rulings <name> unique:prints` | List every printing of the card. |
+| `;rulings !"exact name"` | Force an exact-name match. |
+| `;judge <question>` | Keyword search over the Comprehensive Rules and official rulings; returns the top blocks with citations. No synthesis. |
+
+A name that matches several cards (or isn't exact) returns a text list of the top matches; re-run with
+`set:CODE` to pick a version. The mirror's `rulings` and `comp_rules` tables are briefly missing during
+the Monday refresh swap; the commands say so rather than crashing.
+
 ## Files
 
 ```
@@ -96,7 +115,9 @@ bot.py                  entry point: loads the cogs, registers slash commands, r
 cogs/rules.py           !rules
 cogs/music.py           music player
 cogs/pokemon.py         the Pokémon game's commands and buttons
+cogs/mtg.py             ;rulings and ;judge
 pokedex.py              the species data, name lookup and the catch roll
+scryfall.py             read-only client for the local Scryfall mirror
 pokestore.py            SQLite storage; catches and trades are single transactions
 navidrome.py            tiny Navidrome (Subsonic API) client
 data/pokedex.json       the 1,025 species (generated)
@@ -104,16 +125,16 @@ data/pokemon.db         your game data, created on first run (back this up!)
 tests/                  .venv/bin/python -m unittest
 ```
 
-## Status — October 2026
+## Status — December 2026
 
-All 98 tests pass: `.venv/bin/python -m unittest discover -s tests`. Four suites cover the config, the
-Navidrome client, the music player's plumbing, and a command-layer harness (`tests/test_commands.py`)
-that drives the real discord.py against a fake Discord server: real cogs, real slash and prefix dispatch,
-real button and dropdown clicks, a fake clock for the catch cooldown.
+All 129 tests pass: `.venv/bin/python -m unittest discover -s tests`. Suites cover the config, the
+Navidrome client, the music player's plumbing, the Scryfall mirror client, and a command-layer harness
+(`tests/test_commands.py`) that drives the real discord.py against a fake Discord server: real cogs, real
+slash and prefix dispatch, real button and dropdown clicks, a fake clock for the catch cooldown.
 
-The test pass found **one real bug**, now fixed: `!search` put *every* match into its dropdown. Discord
-caps select menus at 10 options and rejects the whole message, so a search with 11+ hits would have failed
-in production. `cogs/music.py` now cuts the list to the top 10.
+Since October: added the Magic cog (`;rulings`, `;judge`) over the local Scryfall mirror and `!rewind`
+to the music player. The earlier `!search` dropdown bug (Discord caps select menus at 10 options) stays
+fixed: `cogs/music.py` cuts the list to the top 10.
 
 Things learned the hard way, worth remembering before touching this code again:
 
