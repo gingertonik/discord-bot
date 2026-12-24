@@ -88,9 +88,11 @@ def match_list(cards) -> str:
 
 
 def rulings_field(rulings) -> tuple[str, int]:
-    """Build the Rulings field value newest-first, clipped so the whole value stays within Discord's
-    1024-character field limit. Returns (value, shown_count)."""
+    """Build the Rulings field value newest-first. Shrink the per-comment clip until all of them fit
+    within Discord's 1024-character field limit; if none fit even at the narrowest clip, return the
+    most that fit. Returns (value, shown_count)."""
     rulings = list(rulings)[:RULINGS_SHOWN]
+    best = ("", 0)
     for width in (180, 150, 120, 90, 60, 40):
         lines = []
         total = 0
@@ -101,9 +103,11 @@ def rulings_field(rulings) -> tuple[str, int]:
                 break
             lines.append(line)
             total += added
-        if lines:
-            return "\n".join(lines), len(lines)
-    return "", 0
+        if len(lines) == len(rulings):
+            return "\n".join(lines), len(lines)  # every ruling fits
+        if len(lines) > best[1]:
+            best = ("\n".join(lines), len(lines))
+    return best
 
 
 def card_embed(card, rulings, total: int) -> discord.Embed:
@@ -139,24 +143,39 @@ class Mtg(commands.Cog):
         """Look up a card and show its official rulings; specify a printing with set:/cn:."""
         q = parse_query(query)
         try:
-            cards = await self.client.exact(q.name)
-            if q.unique_prints and cards:
-                printings = await self.client.printings(cards[0].oracle_id)
-                return await ctx.send(match_list(printings))
-            if not cards and not q.exact:
-                cards = await self.client.search(q.name, SEARCH_LIMIT)
+            async with ctx.typing():
+                cards = await self.client.exact(q.name)
+                if q.unique_prints and cards:
+                    printings = await self.client.printings(cards[0].oracle_id)
+                    return await ctx.send(match_list(printings))
+                if not cards and not q.exact:
+                    cards = await self.client.search(q.name, SEARCH_LIMIT)
+                    if not cards:
+                        raise UserError(f"No cards found for **{clean(q.name)}**.")
+                    return await ctx.send(match_list(cards))
                 if not cards:
                     raise UserError(f"No cards found for **{clean(q.name)}**.")
-                return await ctx.send(match_list(cards))
-            if not cards:
-                raise UserError(f"No cards found for **{clean(q.name)}**.")
-            if len(cards) > 1 and not q.set_code:
-                return await ctx.send(match_list(cards) + "\nRe-run with `set:CODE` to pick a version.")
-            card = cards[0]
-            printings = await self.client.printings(card.oracle_id, q.set_code, q.cn)
-            chosen = printings[0] if printings else card
-            rulings = await self.client.rulings(chosen.oracle_id, RULINGS_SHOWN)
-            total = await self.client.count_rulings(chosen.oracle_id)
+                if len(cards) > 1 and not q.set_code:
+                    return await ctx.send(match_list(cards) + "\nRe-run with `set:CODE` to pick a version.")
+                if q.set_code or q.cn:
+                    # A set/cn filter can match several cards that share the name; check every candidate.
+                    matches = []
+                    for c in cards:
+                        ps = await self.client.printings(c.oracle_id, q.set_code, q.cn)
+                        if ps:
+                            matches.append((c, ps))
+                    if not matches:
+                        spec = q.set_code or ""
+                        if q.cn:
+                            spec += f" cn:{q.cn}"
+                        raise UserError(f"No printing of {clean(q.name)} in {spec}.")
+                    if len(matches) > 1:
+                        return await ctx.send(match_list([ps[0] for _, ps in matches]) + "\nRe-run with `cn:NUM` to pick one.")
+                    chosen = matches[0][1][0]
+                else:
+                    chosen = cards[0]
+                rulings = await self.client.rulings(chosen.oracle_id, RULINGS_SHOWN)
+                total = await self.client.count_rulings(chosen.oracle_id)
         except ScryfallError as e:
             raise UserError(str(e)) from None
         await ctx.send(embed=card_embed(chosen, rulings, total))
@@ -170,7 +189,8 @@ class Mtg(commands.Cog):
         if not keywords:
             raise UserError("Name a rule topic, e.g. `;judge damage in combat`.")
         try:
-            hits, ruling_hits = await self.client.rules_search(" ".join(keywords), limit=3)
+            async with ctx.typing():
+                hits, ruling_hits = await self.client.rules_search(" ".join(keywords), limit=3)
         except ScryfallError as e:
             raise UserError(str(e)) from None
         if not hits and not ruling_hits:

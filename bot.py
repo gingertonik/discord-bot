@@ -1,5 +1,5 @@
 """
-Discord bot with three features:
+Discord bot with four features:
     !rules               reposts the server's rules message as an embed
     music                plays songs from a Navidrome library in voice (!play, !search, !skip, ...)
     Pokémon game         ;pokemon catches one every 90 minutes; inventory, Pokédex and trading

@@ -85,6 +85,7 @@ class GuildPlayer:
         self._gen += 1
         self.queue.clear()
         self.current = None
+        self._rewind = None
         self.idle_since = time.monotonic()
 
     async def say(self, content: str | None = None, *, embed: discord.Embed | None = None) -> None:

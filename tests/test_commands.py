@@ -870,6 +870,12 @@ class Music(BotCase):
         await player._advance(player._gen)  # must not raise; the error is reported
         player.say.assert_awaited_once_with("⚠️ boom")
 
+    async def test_reset_clears_rewind(self):
+        player = musicmod.GuildPlayer(self.music, self.server.guild, self.server.general)
+        player._rewind = musicmod.Track(self.songs(1)[0], "Alice")
+        player.reset()
+        self.assertIsNone(player._rewind)
+
 
 class MtgRulings(BotCase):
     async def test_exact_shows_embed(self):
@@ -939,8 +945,17 @@ class MtgRulings(BotCase):
                         (f"202{i}-01-0{i}", "y" * 400))
         con.commit(); con.close()
         reply = await self.say_one(";rulings footer card")
-        # 7 total, 5 fetched, budget clips to 4 shown -> "3 more", not "2 more"
-        self.assertEqual(reply.embed["footer"]["text"], "3 more rulings not shown")
+        # 7 total, 5 fetched; the shrink loop fits all 5 at width 150 -> "2 more", not "3 more"
+        self.assertEqual(reply.embed["footer"]["text"], "2 more rulings not shown")
+
+    async def test_wrong_set_no_printing(self):
+        reply = await self.say_one(";rulings lightning bolt set:zzz")
+        self.assertIn("No printing", reply.content)
+
+    async def test_set_cn_picks_right_card(self):
+        # Three "Elemental" cards share the name; set:core cn:2 must select the cn:2 one, not the newest.
+        reply = await self.say_one(";rulings elemental set:core cn:2")
+        self.assertIn("core · 2", reply.embed["description"])
 
 
 class MtgJudge(BotCase):

@@ -127,7 +127,7 @@ tests/                  .venv/bin/python -m unittest
 
 ## Status — December 2026
 
-All 129 tests pass: `.venv/bin/python -m unittest discover -s tests`. Suites cover the config, the
+All 136 tests pass: `.venv/bin/python -m unittest discover -s tests`. Suites cover the config, the
 Navidrome client, the music player's plumbing, the Scryfall mirror client, and a command-layer harness
 (`tests/test_commands.py`) that drives the real discord.py against a fake Discord server: real cogs, real
 slash and prefix dispatch, real button and dropdown clicks, a fake clock for the catch cooldown.
