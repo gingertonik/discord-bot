@@ -69,6 +69,8 @@ class GuildPlayer:
         # Bumped whenever playback starts or is torn down, so an `after` callback that fires late
         # (ffmpeg takes a moment to wind down) can tell it belongs to a track that's already over.
         self._gen = 0
+        # Set by rewind(): the track to replay instead of popping the next one.
+        self._rewind: Track | None = None
 
     @property
     def vc(self) -> discord.VoiceClient | None:
@@ -91,18 +93,9 @@ class GuildPlayer:
         except discord.HTTPException as e:
             log.warning("Couldn't post in guild %s: %s", self.guild.id, e)
 
-    async def play_next(self, *, announce: bool = True) -> Track | None:
-        """Start the next queued track. Returns it, or None if there was nothing to play."""
+    async def play_track(self, track: Track, *, announce: bool = True) -> None:
+        """Start a specific track now. Assumes a voice client exists; bumps the generation counter."""
         vc = self.vc
-        if vc is None or not vc.is_connected():
-            self.reset()
-            return None
-        if not self.queue:
-            self.current = None
-            self.idle_since = time.monotonic()
-            return None
-
-        track = self.queue.popleft()
         try:
             source = discord.FFmpegPCMAudio(
                 self.cog.navidrome.stream_url(track.song.id), before_options=FFMPEG_BEFORE, options=FFMPEG_OPTIONS
@@ -110,7 +103,6 @@ class GuildPlayer:
         except discord.ClientException:
             self.reset()
             raise UserError("I can't find ffmpeg. Install it and make sure it's on your PATH.") from None
-
         self._gen += 1
         gen = self._gen
         self.current = track
@@ -123,6 +115,30 @@ class GuildPlayer:
             raise
         if announce:
             await self.say(embed=self.cog.now_playing_embed(track))
+
+    async def play_next(self, *, announce: bool = True) -> Track | None:
+        """Start the next queued track. Returns it, or None if there was nothing to play."""
+        vc = self.vc
+        if vc is None or not vc.is_connected():
+            self.reset()
+            return None
+        if not self.queue:
+            self.current = None
+            self.idle_since = time.monotonic()
+            return None
+        track = self.queue.popleft()
+        await self.play_track(track, announce=announce)
+        return track
+
+    def rewind(self) -> Track | None:
+        """Restart the current track from the beginning, leaving the queue untouched."""
+        track = self.current
+        if track is None:
+            return None
+        self._rewind = track
+        vc = self.vc
+        if vc is not None:
+            vc.stop()  # fires `after` -> `_advance`, which sees `_rewind` and replays it
         return track
 
     def _after(self, error: Exception | None, gen: int) -> None:
@@ -134,8 +150,13 @@ class GuildPlayer:
     async def _advance(self, gen: int) -> None:
         if gen != self._gen:
             return  # stopped, or already moved on
+        rewind_track = self._rewind
+        self._rewind = None
         finished, self.current = self.current, None
         skipped, self.skipping = self.skipping, False
+        if rewind_track is not None:
+            await self.play_track(rewind_track, announce=False)
+            return
         try:
             if finished and not skipped and time.monotonic() - self.started_at < MIN_PLAY_SECONDS < finished.song.duration:
                 await self.say(f"⚠️ Couldn't play {finished.line}. The stream stopped right away, so check the Navidrome login and that the song still exists.")
@@ -446,6 +467,16 @@ class Music(commands.Cog):
         if track is None:
             raise UserError("Nothing is playing.")
         await ctx.send(f"⏭️ Skipped {track.line}")
+
+    @commands.hybrid_command(name="rewind", description="Restart the current song")
+    @commands.guild_only()
+    async def rewind(self, ctx: commands.Context):
+        """Restart the current song from the beginning, leaving the queue untouched."""
+        player = self._control_player(ctx)
+        track = player.rewind()
+        if track is None:
+            raise UserError("Nothing is playing.")
+        await ctx.send(f"⏪ Rewound {track.line}")
 
     @commands.hybrid_command(name="pause", description="Pause playback")
     @commands.guild_only()

@@ -829,6 +829,37 @@ class Music(BotCase):
         self.assertEqual(reply.embed["title"], "Queue")
         self.assertEqual(reply.embed["description"], "`1.` **Track 0** by The Test Artist (1:01)")
 
+    async def test_rewind_with_nothing_playing(self):
+        reply = await self.say_one("!rewind")
+        self.assertEqual(reply.content, "⚠️ I'm not playing anything.")
+
+    async def test_rewind_command_message(self):
+        player = musicmod.GuildPlayer(self.music, self.server.guild, self.server.general)
+        self.music.players[self.server.guild.id] = player
+        songA, songB = self.songs(2)
+        trackA = musicmod.Track(songA, "Alice")
+        player.current = trackA
+        player.queue.append(musicmod.Track(songB, "Alice"))
+        with mock.patch.object(self.music, "_control_player", mock.Mock(return_value=player)):
+            reply = await self.say_one("!rewind")
+        self.assertTrue(reply.content.startswith("⏪ Rewound"))
+        self.assertIs(player._rewind, trackA)
+        self.assertEqual(len(player.queue), 1)
+
+    async def test_advance_replays_rewind_track(self):
+        player = musicmod.GuildPlayer(self.music, self.server.guild, self.server.general)
+        songA, songB = self.songs(2)
+        trackA = musicmod.Track(songA, "Alice")
+        trackB = musicmod.Track(songB, "Alice")
+        player._rewind = trackA
+        player.queue.append(trackB)
+        player.play_track = mock.AsyncMock()
+        player.play_next = mock.AsyncMock()
+        await player._advance(player._gen)
+        player.play_track.assert_awaited_once_with(trackA, announce=False)
+        player.play_next.assert_not_called()
+        self.assertEqual(len(player.queue), 1)
+
 
 class MtgRulings(BotCase):
     async def test_exact_shows_embed(self):
