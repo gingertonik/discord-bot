@@ -46,6 +46,8 @@ import navidrome
 from cogs import music as musicmod
 from cogs import pokemon as pkmmod
 from cogs import rules as rulesmod
+from scryfall import Scryfall
+from tests.test_scryfall import build_fixture_db
 
 # bot.py reads a .env file when it is imported; a test run must never pick up the real one.
 with mock.patch.object(config, "load_env_file", lambda path: None):
@@ -553,9 +555,11 @@ class BotCase(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db_path = Path(self.tmp.name) / "pokemon.db"
+        self.scryfall_db = build_fixture_db(Path(self.tmp.name) / "cards.db")
         env = self.enterContext(mock.patch.dict(os.environ, {
             "NAVIDROME_URL": "http://127.0.0.1:9", "NAVIDROME_USER": "test-user", "NAVIDROME_PASS": "test-pass",
             "POKEMON_DB": str(self.db_path),
+            "SCRYFALL_DB": str(self.scryfall_db),
         }))
         for name in ("GUILD_ID", "RULES_CHANNEL_ID", "RULES_MESSAGE_ID", "DISCORD_TOKEN"):
             os.environ.pop(name, None)
@@ -587,12 +591,14 @@ class BotCase(unittest.IsolatedAsyncioTestCase):
             self.rules_cog = self.bot.get_cog("Rules")
             self.music = self.bot.get_cog("Music")
             self.game = self.bot.get_cog("PokemonGame")
+            self.mtg = self.bot.get_cog("Mtg")
             # load_extension execs a *copy* of each cog module; the top-level imports in this file are a
             # different object with the same __name__. Patches (env constants, clocks) must target the
             # copy the bot actually ran, which is each cog's own __globals__.
             self.rulesmod = vars(sys.modules[self.rules_cog.__class__.__module__])
             self.musicmod = vars(sys.modules[self.music.__class__.__module__])
             self.pkm = vars(sys.modules[self.game.__class__.__module__])
+            self.mtgmod = vars(sys.modules[self.mtg.__class__.__module__])
             self.store = self.game.store
             self.dex = self.game.dex
             self.music.reaper.cancel()  # its first act would be to wait for a gateway READY that never comes
@@ -822,6 +828,62 @@ class Music(BotCase):
         reply = await self.say_one("!queue")
         self.assertEqual(reply.embed["title"], "Queue")
         self.assertEqual(reply.embed["description"], "`1.` **Track 0** by The Test Artist (1:01)")
+
+
+class MtgRulings(BotCase):
+    async def test_exact_shows_embed(self):
+        reply = await self.say_one(";rulings lightning bolt")
+        embed = reply.embed
+        self.assertEqual(embed["title"], "Lightning Bolt")
+        self.assertEqual(embed["image"]["url"], "https://img/bolt.png")
+        self.assertIn("slc · 123", embed["description"])  # newest printing
+        self.assertIn("2025-02-07", fields(embed)["Rulings"])
+        self.assertEqual(embed["footer"]["text"], "2 more rulings not shown")  # 7 total, 5 shown
+
+    async def test_set_specifier(self):
+        reply = await self.say_one(";rulings lightning bolt set:4ed")
+        self.assertIn("4ed · 123", reply.embed["description"])
+
+    async def test_cn_specifier(self):
+        reply = await self.say_one(";rulings lightning bolt set:slc cn:123")
+        self.assertIn("slc · 123", reply.embed["description"])
+
+    async def test_unique_prints(self):
+        reply = await self.say_one(";rulings lightning bolt unique:prints")
+        self.assertEqual(reply.embeds, [])
+        self.assertIn("slc", reply.content)
+        self.assertIn("4ed", reply.content)
+
+    async def test_ambiguous_text_list(self):
+        reply = await self.say_one(";rulings elemental")
+        self.assertEqual(reply.embeds, [])
+        self.assertGreaterEqual(reply.content.count("Elemental"), 3)
+        self.assertIn("set:", reply.content)  # re-run hint
+
+    async def test_fuzzy_text_list(self):
+        reply = await self.say_one(";rulings hydra")
+        self.assertEqual(reply.embeds, [])
+        self.assertIn("Lightning Hydra", reply.content)
+
+    async def test_rulings_field_within_budget(self):
+        import sqlite3
+        con = sqlite3.connect(self.scryfall_db)
+        con.execute("INSERT INTO cards (id, oracle_id, name, type_line, released_at) VALUES ('bc1','budget-oid','Budget Card','Creature','2020-01-01')")
+        for i in range(5):
+            con.execute("INSERT INTO rulings (oracle_id, source, published_at, comment) VALUES ('budget-oid','wotc',?,?)",
+                        (f"202{i}-01-0{i}", "x" * 400))
+        con.commit(); con.close()
+        reply = await self.say_one(";rulings budget card")
+        self.assertLessEqual(len(fields(reply.embed)["Rulings"]), 1024)
+
+    async def test_no_results(self):
+        reply = await self.say_one(";rulings zzqq")
+        self.assertIn("No cards found", reply.content)
+
+    async def test_missing_db_hint(self):
+        self.mtg.client = Scryfall("/nonexistent/x.db")
+        reply = await self.say_one(";rulings lightning bolt")
+        self.assertIn("SCRYFALL_DB", reply.content)
 
 
 class MusicOff(BotCase):

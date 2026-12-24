@@ -3,6 +3,7 @@ Discord bot with three features:
     !rules               reposts the server's rules message as an embed
     music                plays songs from a Navidrome library in voice (!play, !search, !skip, ...)
     Pokémon game         ;pokemon catches one every 90 minutes; inventory, Pokédex and trading
+    MTG                  ;rulings <name> looks up a card and its official rulings; ;judge <question> searches the rules
 
 Every command works with the ! prefix, the ; prefix, and as a slash command.
 
@@ -42,7 +43,7 @@ log = logging.getLogger(__name__)
 HERE = Path(__file__).resolve().parent
 load_env_file(HERE / ".env")
 
-COGS = ["cogs.rules", "cogs.music", "cogs.pokemon"]
+COGS = ["cogs.rules", "cogs.music", "cogs.pokemon", "cogs.mtg"]
 
 
 def root_cause(error: Exception) -> Exception:
