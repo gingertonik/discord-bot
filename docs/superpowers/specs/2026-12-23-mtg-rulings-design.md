@@ -29,12 +29,14 @@ Verified quirks:
 - **Monday refresh window.** The weekly cron swaps in a fresh DB containing only cards/cards_fts, wiping `rulings` and `comp_rules` until the importer rebuilds them (~06:00–06:30 ET Monday). "No such table" is a runtime error, not a connect error; commands must answer it gracefully. (Atomic-swap behavior is from the mtg-deck-analysis skill, not verified this session.)
 - **LIKE scan cost.** `LOWER(name) LIKE '%bolt%'` scans all 552k rows; measured 0.33s for 680 matches. Run queries off the event loop (aiosqlite, the project's existing convention in pokestore.py) so the gateway heartbeat is not stalled.
 
-## `;rulings <name>` flow
+## `;rulings <query>` flow (Scryfall-style arguments)
 
-1. Exact match: case-insensitive `name = ?` on `cards`, deduped by `oracle_id`, newest printing per oracle_id (`MAX(released_at)`; its `image_uris.normal` verified present). One result → display. More than one (e.g. "Elemental") → dropdown.
-2. No exact match: search — `name LIKE` with an explicit `ESCAPE` clause, ordered exact > prefix > shorter name, then FTS fill from `cards_fts` by `rank`; top 10 distinct cards into a dropdown (Discord hard cap: 10 options). User picks, then display. Reuse the music cog's select-menu pattern.
-3. Display: one embed — card image, name, mana cost, type line, oracle text (description capped at 4096), then rulings newest-first, capped at 5, each comment clipped, **field value built against the 1024-character budget** with a "N more rulings not shown" footer when truncated.
-4. **Printing navigation:** when the card has more than one printing (Lightning Bolt has 168 in the mirror), the embed carries a `PrintingView` modeled on the pokemon cog's `OwnedView`/`Pager`: ⏮ ◀ ▶ ⏭ buttons, owner-only, 180s timeout, disabled on timeout. Pressing a button edits the message embed to that printing (image, set code/name, collector number, released date); rulings are per `oracle_id` and unchanged. Footer shows "Printing i / n". Single-printing cards get no view.
+The query is parsed Scryfall-style: whitespace-split, with `set:CODE` (alias `s:`), `cn:NUM` (alias `number:`), `unique:prints`, and `!"exact name"` pulled out as specifiers; the remaining tokens are the card name.
+
+1. **Resolve the name.** Exact (case-insensitive `name = ?`, or `!"..."` forces exact): one card per distinct `oracle_id`, newest printing per oracle_id. More than one `oracle_id` (e.g. "Elemental", 31 in the mirror) → a text list of the top 10 matches (`name — set — date`) plus "re-run with `set:CODE` to pick"; no dropdown. No exact match → fuzzy `search`, same text-list shape.
+2. **Apply the version specifier.** `set:CODE` filters printings to that set; `cn:NUM` narrows to a collector number within the set. Default printing is the newest (`released_at DESC`), matching Scryfall's `prefer:newest`.
+3. **Display.** One embed: card image, name, mana cost, type line, oracle text (description ≤ 4096), set code · collector number · release date line, then rulings newest-first, capped at 5, each comment clipped, **field value built against the 1024-character budget** with a "N more rulings not shown" footer when truncated.
+4. **`unique:prints`** → a text list of every printing of that `oracle_id` (`set — cn — date`), capped ~20, no embed image per line. This is the "show me all versions" path; it replaces buttons and dropdowns for version browsing.
 
 ## `;judge <question>` flow
 
@@ -44,7 +46,7 @@ Verified quirks:
 
 ## Structure
 
-- `cogs/mtg.py` — commands, dropdown, embeds. Same cog pattern as `cogs/rules.py`.
+- `cogs/mtg.py` — commands, embeds, and plain-text match lists (no dropdowns or buttons; version selection is via `set:`/`cn:` arguments). Same cog pattern as `cogs/rules.py`.
 - `scryfall.py` — async read-only client on `aiosqlite` (already in requirements.txt, used by pokestore.py), one connection per query.
 - Commands work with `!`, `;`, and slash, consistent with the rest of the bot.
 - Tests: extend `tests/test_commands.py` harness (fake Discord, real cogs); new `tests/test_scryfall.py` for the client against a small fixture DB.
