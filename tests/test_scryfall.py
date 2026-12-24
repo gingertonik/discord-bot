@@ -181,6 +181,29 @@ class ScryfallCase(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ScryfallError):
             await self.client.rulings(BOLT)
 
+    async def test_search_fts_bounded(self):
+        # A broad term matches every card via FTS; the fetch must be bounded, not all of them.
+        con = sqlite3.connect(self.db)
+        con.executemany(
+            "INSERT INTO cards (id, oracle_id, name, oracle_text, released_at) VALUES (?,?,?,?,?)",
+            [(f"q{i}", f"q-oid-{i}", f"Q Card {i}", "quantum energy flux", "2020-01-01") for i in range(40)],
+        )
+        con.commit(); con.close()
+        calls = []
+        orig = self.client._all
+
+        async def spy(sql, params=()):
+            rows = await orig(sql, params)
+            calls.append((sql, len(rows)))
+            return rows
+
+        self.client._all = spy
+        cards = await self.client.search("quantum", limit=5)
+        self.assertEqual(len(cards), 5)
+        fts_rows = [n for sql, n in calls if "cards_fts MATCH" in sql]
+        self.assertTrue(fts_rows)
+        self.assertLessEqual(max(fts_rows), 20)  # bounded well below the 40 matches
+
 
 if __name__ == "__main__":
     unittest.main()

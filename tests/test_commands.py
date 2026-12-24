@@ -43,6 +43,7 @@ from discord.webhook.async_ import AsyncWebhookAdapter
 
 import config
 import navidrome
+from common import UserError
 from cogs import music as musicmod
 from cogs import pokemon as pkmmod
 from cogs import rules as rulesmod
@@ -860,6 +861,15 @@ class Music(BotCase):
         player.play_next.assert_not_called()
         self.assertEqual(len(player.queue), 1)
 
+    async def test_rewind_advance_handles_error(self):
+        player = musicmod.GuildPlayer(self.music, self.server.guild, self.server.general)
+        trackA = musicmod.Track(self.songs(1)[0], "Alice")
+        player._rewind = trackA
+        player.play_track = mock.AsyncMock(side_effect=UserError("boom"))
+        player.say = mock.AsyncMock()
+        await player._advance(player._gen)  # must not raise; the error is reported
+        player.say.assert_awaited_once_with("⚠️ boom")
+
 
 class MtgRulings(BotCase):
     async def test_exact_shows_embed(self):
@@ -915,6 +925,22 @@ class MtgRulings(BotCase):
         self.mtg.client = Scryfall("/nonexistent/x.db")
         reply = await self.say_one(";rulings lightning bolt")
         self.assertIn("SCRYFALL_DB", reply.content)
+
+    async def test_exact_quoted_no_match(self):
+        reply = await self.say_one(';rulings !"zzqq"')
+        self.assertIn("No cards found", reply.content)
+
+    async def test_footer_uses_shown_count(self):
+        import sqlite3
+        con = sqlite3.connect(self.scryfall_db)
+        con.execute("INSERT INTO cards (id, oracle_id, name, type_line, released_at) VALUES ('fc1','footer-oid','Footer Card','Creature','2020-01-01')")
+        for i in range(7):
+            con.execute("INSERT INTO rulings (oracle_id, source, published_at, comment) VALUES ('footer-oid','wotc',?,?)",
+                        (f"202{i}-01-0{i}", "y" * 400))
+        con.commit(); con.close()
+        reply = await self.say_one(";rulings footer card")
+        # 7 total, 5 fetched, budget clips to 4 shown -> "3 more", not "2 more"
+        self.assertEqual(reply.embed["footer"]["text"], "3 more rulings not shown")
 
 
 class MtgJudge(BotCase):

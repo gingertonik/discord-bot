@@ -154,10 +154,10 @@ class GuildPlayer:
         self._rewind = None
         finished, self.current = self.current, None
         skipped, self.skipping = self.skipping, False
-        if rewind_track is not None:
-            await self.play_track(rewind_track, announce=False)
-            return
         try:
+            if rewind_track is not None:
+                await self.play_track(rewind_track, announce=False)
+                return
             if finished and not skipped and time.monotonic() - self.started_at < MIN_PLAY_SECONDS < finished.song.duration:
                 await self.say(f"⚠️ Couldn't play {finished.line}. The stream stopped right away, so check the Navidrome login and that the song still exists.")
             await self.play_next()

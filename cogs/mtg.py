@@ -118,11 +118,11 @@ def card_embed(card, rulings, total: int) -> discord.Embed:
     embed = discord.Embed(title=card.name, description=clip("\n".join(parts), 4096), color=discord.Color.dark_teal())
     if card.image_url:
         embed.set_image(url=card.image_url)
-    value, _ = rulings_field(rulings)
+    value, shown = rulings_field(rulings)
     if value:
         embed.add_field(name="Rulings", value=value)
-    if total > len(rulings):
-        embed.set_footer(text=f"{total - len(rulings)} more rulings not shown")
+    if total > shown:
+        embed.set_footer(text=f"{total - shown} more rulings not shown")
     return embed
 
 
@@ -148,6 +148,8 @@ class Mtg(commands.Cog):
                 if not cards:
                     raise UserError(f"No cards found for **{clean(q.name)}**.")
                 return await ctx.send(match_list(cards))
+            if not cards:
+                raise UserError(f"No cards found for **{clean(q.name)}**.")
             if len(cards) > 1 and not q.set_code:
                 return await ctx.send(match_list(cards) + "\nRe-run with `set:CODE` to pick a version.")
             card = cards[0]

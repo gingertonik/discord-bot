@@ -138,8 +138,8 @@ class Scryfall:
                 fts_rows = await self._all(
                     f"SELECT c.id, c.oracle_id, c.name, c.mana_cost, c.type_line, c.oracle_text, c.set_code, "
                     f"c.collector_number, c.released_at, c.image_uris FROM cards_fts f JOIN cards c ON c.rowid = f.rowid "
-                    "WHERE cards_fts MATCH ? ORDER BY rank",
-                    (q,),
+                    "WHERE cards_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (q, max(limit * 4, 20)),
                 )
                 for row in fts_rows:
                     if len(out) >= limit:
